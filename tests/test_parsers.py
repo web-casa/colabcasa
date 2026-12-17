@@ -79,8 +79,43 @@ def test_parse_whoami_golden() -> None:
 def test_lookup_endpoint_in_sessions_json(tmp_path: Path) -> None:
     p = tmp_path / "sessions.json"
     p.write_text(
-        json.dumps({"casa-123": {"endpoint": "m-s-xyz-999", "name": "casa-123"}}),
+        json.dumps(
+            {
+                "casa-123": {"endpoint": "m-s-xyz-999", "name": "casa-123"},
+                "ep-t4": {
+                    "endpoint": "gpu-t4-s-usc1b1-130bdgsxap3xe",
+                    "name": "ep-t4",
+                },
+                "ep-tpu": {
+                    "endpoint": "tpu-v5e1-s-usc1a1-abcdef123",
+                    "name": "ep-tpu",
+                },
+                "ep-bad": {"endpoint": "not an endpoint", "name": "ep-bad"},
+            }
+        ),
         encoding="utf-8",
     )
     assert lookup_endpoint_in_sessions_json(p, "casa-123") == "m-s-xyz-999"
+    assert lookup_endpoint_in_sessions_json(p, "ep-t4") == "gpu-t4-s-usc1b1-130bdgsxap3xe"
+    assert lookup_endpoint_in_sessions_json(p, "ep-tpu") == "tpu-v5e1-s-usc1a1-abcdef123"
+    assert lookup_endpoint_in_sessions_json(p, "ep-bad") is None
     assert lookup_endpoint_in_sessions_json(p, "missing") is None
+
+
+def test_parse_gpu_and_tpu_endpoint_sessions() -> None:
+    out = (
+        "[ep-494c88943a75-74da1565] gpu-t4-s-usc1b1-130bdgsxap3xe "
+        "| Hardware: T4 | Shape: Standard | Variant: GPU\n"
+        "[?] tpu-v5e1-s-usc1a1-abcdef123 "
+        "| Hardware: V5E1 | Shape: Standard | Variant: TPU\n"
+    )
+    sessions = parse_sessions(out)
+    assert len(sessions) == 2
+    assert sessions[0].local_name == "ep-494c88943a75-74da1565"
+    assert sessions[0].endpoint_id == "gpu-t4-s-usc1b1-130bdgsxap3xe"
+    assert sessions[0].hardware == "T4"
+    assert sessions[0].shape == "Standard"
+    assert sessions[1].local_name is None
+    assert sessions[1].endpoint_id == "tpu-v5e1-s-usc1a1-abcdef123"
+    assert sessions[1].hardware == "V5E1"
+    assert sessions[1].shape == "Standard"

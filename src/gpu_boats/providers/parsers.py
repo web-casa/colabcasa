@@ -12,8 +12,11 @@ _BALANCE_RE = re.compile(r"Current balance:\s*([0-9]+(?:\.[0-9]+)?)\s*compute un
 _RATE_RE = re.compile(r"Usage rate:\s*([0-9]+(?:\.[0-9]+)?)/hr", re.IGNORECASE)
 _ACTIVE_RE = re.compile(r"Active assignments:\s*(\d+)", re.IGNORECASE)
 
+_ENDPOINT_ID_PATTERN = r"[a-zA-Z0-9][a-zA-Z0-9_-]*-[a-zA-Z0-9-]+"
+_ENDPOINT_ID_RE = re.compile(rf"^{_ENDPOINT_ID_PATTERN}$")
 _SESSION_LINE_RE = re.compile(
-    r"^\[([^\]]+)\]\s+(m-s-[a-zA-Z0-9-]+)\s*\|\s*Hardware:\s*([^|]+?)\s*\|\s*Shape:\s*([^|]+?)(?:\s*\||$)"
+    rf"^\[([^\]]+)\]\s+({_ENDPOINT_ID_PATTERN})\s*\|\s*"
+    r"Hardware:\s*([^|]+?)\s*\|\s*Shape:\s*([^|]+?)(?:\s*\||$)"
 )
 
 _EMAIL_RE = re.compile(r"^Email:\s*(\S+)", re.MULTILINE)
@@ -76,7 +79,7 @@ def parse_whoami(stdout: str) -> WhoamiInfo:
 
 
 def lookup_endpoint_in_sessions_json(sessions_json_path: Path, session_name: str) -> str | None:
-    """Read google-colab-cli 0.8.1 sessions.json and extract remote endpoint (m-s-...)."""
+    """Read google-colab-cli 0.8.1 sessions.json and extract the remote endpoint ID."""
     if not sessions_json_path.exists():
         return None
     try:
@@ -90,6 +93,8 @@ def lookup_endpoint_in_sessions_json(sessions_json_path: Path, session_name: str
         return None
     for key in ("endpoint", "endpoint_id", "runtime_endpoint"):
         val = entry.get(key)
-        if isinstance(val, str) and val.startswith("m-s-"):
-            return val
+        if isinstance(val, str):
+            stripped = val.strip()
+            if _ENDPOINT_ID_RE.match(stripped):
+                return stripped
     return None

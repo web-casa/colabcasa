@@ -240,7 +240,7 @@ class ColabProvider:
             if sess.local_name == session_name:
                 return sess.endpoint_id
         raise ColabProviderError(
-            f"Runtime created for {session_name} but remote m-s-... endpoint not found"
+            f"Runtime created for {session_name} but remote Colab endpoint not found"
         )
 
     async def upload(
