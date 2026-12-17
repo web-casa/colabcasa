@@ -189,13 +189,36 @@ def _build_remote_worker_script(ep: ModelEndpointRecord) -> str:
         "        try:",
         "            import vllm",
         "        except ImportError:",
-        "            subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'vllm'])",
+        "            uv_bin = shutil.which('uv')",
+        "            installed = False",
+        "            if uv_bin:",
+        "                try:",
+        "                    subprocess.check_call(",
+        "                        [",
+        "                            uv_bin, 'pip', 'install',",
+        "                            '--python', sys.executable, '-q', 'vllm',",
+        "                        ]",
+        "                    )",
+        "                    installed = True",
+        "                except subprocess.CalledProcessError:",
+        "                    pass",
+        "            if not installed:",
+        "                subprocess.check_call(",
+        "                    [sys.executable, '-m', 'pip', 'install', '-q', 'vllm']",
+        "                )",
+        "        import torch",
         "        from vllm import LLM",
         "        kwargs = {'model': MODEL_NAME, 'trust_remote_code': False}",
         "        if MODEL_REV:",
         "            kwargs['revision'] = MODEL_REV",
         "        if QUANT in ('awq', 'fp8'):",
         "            kwargs['quantization'] = QUANT",
+        "        elif QUANT == 'fp16':",
+        "            kwargs['dtype'] = 'half'",
+        "        if 'dtype' not in kwargs and torch.cuda.is_available():",
+        "            major, _ = torch.cuda.get_device_capability(0)",
+        "            if major < 8:",
+        "                kwargs['dtype'] = 'half'",
         "        _model = LLM(**kwargs)",
         "    return _model",
         "",
@@ -870,14 +893,29 @@ class EndpointManager:
                 "tok_file = base / '.gpuboats_ep_token'\n"
                 "os.chmod(tok_file, 0o600)\n"
                 "worker_tok = tok_file.read_text(encoding='utf-8').strip()\n"
-                "logf = open(str(base / 'gpuboats_ep_worker.log'), 'ab')\n"
+                "log_path = base / 'gpuboats_ep_worker.log'\n"
+                "logf = open(str(log_path), 'ab')\n"
                 "worker_py = str(base / 'gpuboats_ep_worker.py')\n"
                 "env = dict(os.environ)\n"
                 "env['PYTHONSAFEPATH'] = '1'\n"
-                "subprocess.Popen([sys.executable, '-u', worker_py], "
+                "proc = subprocess.Popen([sys.executable, '-u', worker_py], "
                 "stdout=logf, stderr=subprocess.STDOUT, start_new_session=True, "
                 "cwd=str(base), env=env)\n"
-                "for _ in range(180):\n"
+                "def _dump_log():\n"
+                "    try:\n"
+                "        logf.flush()\n"
+                "        txt = log_path.read_text("
+                "encoding='utf-8', errors='replace')[-2000:]\n"
+                "        if txt.strip():\n"
+                "            print(txt, file=sys.stderr)\n"
+                "    except Exception:\n"
+                "        pass\n"
+                "for _ in range(540):\n"
+                "    rc = proc.poll()\n"
+                "    if rc is not None:\n"
+                "        print(f'WORKER_EXITED:{rc}', file=sys.stderr)\n"
+                "        _dump_log()\n"
+                "        raise SystemExit(rc or 1)\n"
                 "    try:\n"
                 f"        req = urllib.request.Request('http://127.0.0.1:{ep.worker_port}/healthz',"
                 " headers={'X-Worker-Token': worker_tok})\n"
@@ -887,14 +925,18 @@ class EndpointManager:
                 "                raise SystemExit(0)\n"
                 "    except Exception:\n"
                 "        time.sleep(1)\n"
+                "print('WORKER_TIMEOUT:540s', file=sys.stderr)\n"
+                "_dump_log()\n"
                 "raise SystemExit(1)\n",
                 encoding="utf-8",
             )
             res = await provider.execute_script(
-                ep.account_id, session_name, launcher, job_id=job_id, timeout_seconds=240
+                ep.account_id, session_name, launcher, job_id=job_id, timeout_seconds=600
             )
             if res.returncode != 0:
-                raise RuntimeError(f"Remote worker bootstrap exited {res.returncode}")
+                detail = (res.stderr or res.stdout or "").strip()[-400:]
+                suffix = f": {detail}" if detail else ""
+                raise RuntimeError(f"Remote worker bootstrap exited {res.returncode}{suffix}")
 
     async def _sleep_unlocked(
         self,

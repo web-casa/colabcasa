@@ -252,3 +252,36 @@ async def test_strata_and_magnitude_tiered_endpoint_support(tmp_path: Path) -> N
             )
             assert chat.status_code == 200
             assert chat.json()["choices"][0]["message"]["role"] == "assistant"
+
+
+def test_vllm_worker_script_sets_half_dtype_for_fp16_and_pre_ampere_gpus() -> None:
+    import ast
+
+    from gpu_boats.endpoints import _build_remote_worker_script
+    from gpu_boats.models import ModelEndpointRecord
+
+    ep = ModelEndpointRecord(
+        id="ep-t4-llm",
+        name="T4 LLM",
+        capability="llm",
+        engine="auto",
+        account_id="acc-t4",
+        model_name="tencent/Hy-MT3-1.8B",
+        quantization="fp16",
+        accelerator="T4",
+        idle_ttl_seconds=300,
+        max_session_seconds=3600,
+        max_daily_cu=4.0,
+        daily_estimated_cu=0.0,
+        daily_cu_date="2026-12-17",
+        state="sleeping",
+        lease_epoch=0,
+        worker_port=18491,
+        created_at=0,
+        updated_at=0,
+    )
+    script = _build_remote_worker_script(ep)
+    ast.parse(script)
+    assert "elif QUANT == 'fp16':" in script
+    assert "kwargs['dtype'] = 'half'" in script
+    assert "torch.cuda.get_device_capability(0)" in script
